@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>自然科學生狀況快速紀錄（純網頁版）</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <h1>自然科學生狀況快速紀錄（純網頁版）</h1>
+    <p>前台操作頁（教師使用）｜後台資料輸入頁請到 <a href="/admin.html">/admin.html</a></p>
+
+    <div class="toolbar">
+      <div><label>日期</label><input id="classDate" type="date" /></div>
+      <div><label>課堂</label><select id="lesson"></select></div>
+      <div><label>班級</label><select id="classId"></select></div>
+      <div><label>教師</label><input id="teacher" value="Tsai" /></div>
+      <div><label>單元</label><input id="unit" placeholder="例如：細胞構造" /></div>
+    </div>
+
+    <div class="layout">
+      <div class="panel">
+        <h3>座位圖</h3>
+        <div id="seatGrid" class="seat-grid"></div>
+      </div>
+
+      <div>
+        <div class="panel">
+          <h3>記錄</h3>
+          <div id="selectedText">尚未選擇學生</div>
+          <button onclick="clearSelected()">清除選擇</button>
+
+          <label style="margin-top:10px">標籤</label>
+          <div id="tagButtons" class="tag-buttons"></div>
+
+          <label>備註</label>
+          <textarea id="note" rows="3"></textarea>
+
+          <button class="save" id="saveBtn" onclick="saveRecord()" disabled>儲存</button>
+          <div id="message" class="message"></div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <h3>所選課堂紀錄</h3>
+          <div id="records"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let config = { classes: [], students: [], tags: [], seatMap: [] };
+let selectedClassId = '';
+let selectedStudents = {};
+let selectedTag = null;
+
+window.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('classDate').value = new Date().toISOString().slice(0,10);
+  await loadConfig();
+});
+
+async function loadConfig() {
+  const r = await fetch('/api/config');
+  config = await r.json();
+  selectedClassId = config.classes[0]?.class_id || '';
+  renderClassSelect();
+  renderLessonSelect();
+  renderTags();
+  renderSeats();
+  await loadRecords();
+
+  document.getElementById('classId').addEventListener('change', async (e) => {
+    selectedClassId = e.target.value;
+    selectedStudents = {};
+    selectedTag = null;
+    renderLessonSelect();
+    renderTags();
+    renderSeats();
+    updateSaveButton();
+    await loadRecords();
+  });
+
+  document.getElementById('lesson').addEventListener('change', loadRecords);
+  document.getElementById('classDate').addEventListener('change', loadRecords);
+}
+
+function renderClassSelect() {
+  const select = document.getElementById('classId');
+  select.innerHTML = '';
+  config.classes.forEach(c => {
+    const op = document.createElement('option');
+    op.value = c.class_id;
+    op.textContent = `${c.class_name}｜${c.subject}`;
+    if (c.class_id === selectedClassId) op.selected = true;
+    select.appendChild(op);
+  });
+}
+
+function renderLessonSelect() {
+  const cls = config.classes.find(c => c.class_id === selectedClassId);
+  const lessons = cls?.lesson_options || [];
+  const select = document.getElementById('lesson');
+  select.innerHTML = '';
+  lessons.forEach((name, idx) => {
+    const op = document.createElement('option');
+    op.value = name;
+    op.textContent = name;
+    if (idx === 0) op.selected = true;
+    select.appendChild(op);
+  });
+}
+
+function renderTags() {
+  const wrap = document.getElementById('tagButtons');
+  wrap.innerHTML = '';
+  config.tags.forEach(tag => {
+    const btn = document.createElement('button');
+    btn.className = 'tag-button';
+    btn.textContent = tag.label;
+    btn.onclick = () => {
+      selectedTag = tag;
+      document.querySelectorAll('.tag-button').forEach(n => n.classList.remove('selected'));
+      btn.classList.add('selected');
+      updateSaveButton();
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+function renderSeats(statusMap = {}) {
+  const seats = config.seatMap.filter(s => s.class_id === selectedClassId);
+  const studentMap = Object.fromEntries(config.students.filter(s => s.class_id === selectedClassId).map(s => [s.student_id, s]));
+
+  const grid = document.getElementById('seatGrid');
+  grid.innerHTML = '';
+  if (!seats.length) {
+    grid.textContent = '此班尚無座位圖';
+    return;
+  }
+
+  const maxCol = Math.max(...seats.map(x => Number(x.col)));
+  grid.style.gridTemplateColumns = `repeat(${maxCol}, minmax(96px, 1fr))`;
+
+  seats.forEach(seat => {
+    const student = studentMap[seat.student_id];
+    if (!student) return;
+
+    const id = student.student_id;
+    const status = statusMap[id];
+
+    const btn = document.createElement('button');
+    btn.className = 'seat';
+    if (selectedStudents[id]) btn.classList.add('selected');
+    if (status?.color) btn.classList.add(`has-${status.color}`);
+    btn.style.gridRow = seat.row;
+    btn.style.gridColumn = seat.col;
+    btn.innerHTML = `<div>${esc(student.seat_no)}</div><div><b>${esc(student.name)}</b></div><div>${status?.labels?.join('、') || ''}</div>`;
+    btn.onclick = () => {
+      if (selectedStudents[id]) delete selectedStudents[id];
+      else selectedStudents[id] = student;
+      renderSelectedText();
+      updateSaveButton();
+      renderSeats(statusMap);
+    };
+
+    grid.appendChild(btn);
+  });
+
+  renderSelectedText();
+}
+
+function renderSelectedText() {
+  const arr = Object.values(selectedStudents);
+  const text = arr.length ? arr.map(s => `${s.seat_no} ${s.name}`).join('、') : '尚未選擇學生';
+  document.getElementById('selectedText').textContent = text;
+}
+
+function clearSelected() {
+  selectedStudents = {};
+  renderSeats();
+  updateSaveButton();
+}
+
+function updateSaveButton() {
+  document.getElementById('saveBtn').disabled = !(Object.keys(selectedStudents).length && selectedTag);
+}
+
+async function saveRecord() {
+  const payload = {
+    class_date: document.getElementById('classDate').value,
+    lesson: document.getElementById('lesson').value,
+    class_id: selectedClassId,
+    teacher: document.getElementById('teacher').value,
+    unit: document.getElementById('unit').value,
+    student_ids: Object.keys(selectedStudents),
+    tag_id: selectedTag?.tag_id,
+    note: document.getElementById('note').value
+  };
+
+  const r = await fetch('/api/records', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await r.json();
+  if (!r.ok) {
+    setError(data.message || '儲存失敗');
+    return;
+  }
+
+  setMessage(data.message || '已儲存');
+  selectedStudents = {};
+  document.getElementById('note').value = '';
+  document.querySelectorAll('.tag-button').forEach(n => n.classList.remove('selected'));
+  selectedTag = null;
+  updateSaveButton();
+  await loadRecords();
+}
+
+async function loadRecords() {
+  const qp = new URLSearchParams({
+    class_id: selectedClassId,
+    class_date: document.getElementById('classDate').value,
+    lesson: document.getElementById('lesson').value
+  });
+
+  const r = await fetch(`/api/records?${qp.toString()}`);
+  const rows = await r.json();
+
+  const statusMap = {};
+  rows.forEach(rec => {
+    if (!statusMap[rec.student_id]) statusMap[rec.student_id] = { labels: [], color: rec.tag_color || 'gray', sev: -1 };
+    if (rec.tag_label && !statusMap[rec.student_id].labels.includes(rec.tag_label)) statusMap[rec.student_id].labels.push(rec.tag_label);
+    if (Number(rec.severity || 0) >= statusMap[rec.student_id].sev) {
+      statusMap[rec.student_id].sev = Number(rec.severity || 0);
+      statusMap[rec.student_id].color = rec.tag_color || 'gray';
+    }
+  });
+
+  renderSeats(statusMap);
+  renderRecords(rows);
+}
+
+function renderRecords(rows) {
+  const wrap = document.getElementById('records');
+  wrap.innerHTML = '';
+  if (!rows.length) {
+    wrap.innerHTML = '<div class="record-sub">所選課堂尚無紀錄</div>';
+    return;
+  }
+  rows.forEach(r => {
+    const el = document.createElement('div');
+    el.className = 'record-item';
+    el.innerHTML = `<div><b>${esc(r.student_number || '')} ${esc(r.student_name || '')}｜${esc(r.tag_label || '')}</b></div>
+      <div class="record-sub">${esc(r.created_at || '')}${r.note ? '｜' + esc(r.note) : ''}</div>`;
+    wrap.appendChild(el);
+  });
+}
+
+function setMessage(t) { const m = document.getElementById('message'); m.className='message'; m.textContent=t; }
+function setError(t) { const m = document.getElementById('message'); m.className='message error'; m.textContent=t; }
+function esc(v){ return String(v||'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;'); }
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>後台資料輸入頁</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <h1>後台資料輸入頁</h1>
+    <p>貼入 JSON 後，批次寫入班級 / 學生 / 標籤 / 座位 / 課堂。格式範例如下。</p>
+    <pre class="panel" style="white-space:pre-wrap">{
+  "admin_key": "admin123",
+  "classes": [{"class_id":"11401","class_name":"11401","grade":"7","subject":"自然"}],
+  "lessons": [{"class_id":"11401","lesson_name":"周一第3節","lesson_order":1}],
+  "students": [{"student_id":"S001","class_id":"11401","seat_no":"1","name":"王小明"}],
+  "seat_map": [{"class_id":"11401","row":1,"col":1,"student_id":"S001"}],
+  "tags": [{"tag_id":"T01","label":"分心","severity":2,"color":"orange","default_follow_up":1}]
+}</pre>
+
+    <div class="panel" style="margin-top:16px">
+      <label>資料 JSON</label>
+      <textarea id="payload" rows="18"></textarea>
+      <button style="margin-top:12px" onclick="seed()">寫入資料庫</button>
+      <div id="message" class="message"></div>
+    </div>
+
+    <p style="margin-top:16px">返回 <a href="/">前台操作頁</a></p>
+  </div>
+
+<script>
+async function seed(){
+  const text = document.getElementById('payload').value.trim();
+  let body;
+
+  try {
+    body = JSON.parse(text);
+  } catch (e) {
+    setError('JSON 格式錯誤：' + e.message);
+    return;
+  }
+
+  const r = await fetch('/api/admin/seed', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  const data = await r.json();
+  if (!r.ok) {
+    setError(data.message || '寫入失敗');
+    return;
+  }
+
+  setMessage(data.message || '完成');
+}
+
+function setMessage(t){ const m=document.getElementById('message'); m.className='message'; m.textContent=t; }
+function setError(t){ const m=document.getElementById('message'); m.className='message error'; m.textContent=t; }
+</script>
+</body>
+</html>

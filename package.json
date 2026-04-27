@@ -1,0 +1,14 @@
+{
+  "name": "class-observation-web",
+  "version": "1.0.0",
+  "description": "Standalone class observation app without Google Apps Script",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "express": "^4.21.2"
+  }
+}
